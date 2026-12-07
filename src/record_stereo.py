@@ -1,5 +1,4 @@
 import cv2
-
 from config import (
     LEFT_CAMERA_INDEX,
     RIGHT_CAMERA_INDEX,

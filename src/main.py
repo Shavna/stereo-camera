@@ -80,6 +80,13 @@ terlebih dahulu untuk menghasilkan file tersebut.
                     f"Parameter {name} gagal dibaca."
                 )
 
+        # Membaca parameter ekstrinsik asli jika tersedia.
+        # File kalibrasi lama mungkin hanya menyimpan R1/R2/P1/P2/Q.
+        for optional_name in ("R", "T"):
+            optional_node = fs.getNode(optional_name)
+            if not optional_node.empty():
+                params[optional_name] = optional_node.mat()
+
         # Membaca ukuran gambar
         width_node = fs.getNode("image_width")
         height_node = fs.getNode("image_height")
@@ -106,6 +113,81 @@ terlebih dahulu untuk menghasilkan file tersebut.
         f"Resolusi: {params['image_width']} x "
         f"{params['image_height']}"
     )
+
+    return params
+
+
+def apply_rectification_alpha(params, alpha=0.25):
+    """Hitung ulang R1, R2, P1, P2, dan Q dengan alpha tertentu.
+
+    Jika XML lama tidak menyimpan R dan T asli, keduanya direkonstruksi
+    dari parameter rectification yang tersimpan (R1, R2, P1, P2).
+    """
+
+    image_size = (
+        params["image_width"],
+        params["image_height"]
+    )
+
+    if "R" in params and "T" in params:
+        stereo_R = np.asarray(params["R"], dtype=np.float64)
+        stereo_T = np.asarray(params["T"], dtype=np.float64).reshape(3, 1)
+        source = "R dan T dari file kalibrasi"
+    else:
+        # Relasi rotasi relatif kamera sebelum rectification:
+        # R = R2.T @ R1
+        R1_old = np.asarray(params["R1"], dtype=np.float64)
+        R2_old = np.asarray(params["R2"], dtype=np.float64)
+        P1_old = np.asarray(params["P1"], dtype=np.float64)
+        P2_old = np.asarray(params["P2"], dtype=np.float64)
+
+        stereo_R = R2_old.T @ R1_old
+
+        # Translasi pada sistem rectified didapat dari kolom ke-4 P2.
+        # Tentukan apakah baseline horizontal atau vertikal.
+        tx_rect = P2_old[0, 3] / P2_old[0, 0]
+        ty_rect = P2_old[1, 3] / P2_old[1, 1]
+
+        t_rect = np.zeros((3, 1), dtype=np.float64)
+        if abs(tx_rect) >= abs(ty_rect):
+            t_rect[0, 0] = tx_rect
+        else:
+            t_rect[1, 0] = ty_rect
+
+        # Kembalikan translasi dari koordinat rectified ke kamera asli.
+        stereo_T = R2_old.T @ t_rect
+        source = "R/T direkonstruksi dari R1, R2, dan P2 pada XML lama"
+
+    if not np.isfinite(stereo_R).all() or not np.isfinite(stereo_T).all():
+        raise RuntimeError("Rekonstruksi parameter ekstrinsik stereo tidak valid.")
+
+    R1, R2, P1, P2, Q, roi1, roi2 = cv2.stereoRectify(
+        params["K1"],
+        params["D1"],
+        params["K2"],
+        params["D2"],
+        image_size,
+        stereo_R,
+        stereo_T,
+        flags=cv2.CALIB_ZERO_DISPARITY,
+        alpha=float(alpha)
+    )
+
+    params["R1"] = R1
+    params["R2"] = R2
+    params["P1"] = P1
+    params["P2"] = P2
+    params["Q"] = Q
+    params["roi1"] = roi1
+    params["roi2"] = roi2
+
+    print("\n=== RECTIFICATION ALPHA ===")
+    print(f"Alpha          : {alpha}")
+    print(f"Extrinsics     : {source}")
+    print(f"ROI kiri       : {roi1}")
+    print(f"ROI kanan      : {roi2}")
+    print(f"P2[0,3]        : {P2[0, 3]}")
+    print("Parameter R1/R2/P1/P2/Q telah dihitung ulang.")
 
     return params
 
@@ -149,56 +231,92 @@ def rectify_frames(left, right, params):
     return rect_l, rect_r
 
 
-def calculate_disparity(left, right):
+
+def calculate_disparity(left, right, min_disp):
 
     gray_l = cv2.cvtColor(
-        left, cv2.COLOR_BGR2GRAY
+        left,
+        cv2.COLOR_BGR2GRAY
     )
 
     gray_r = cv2.cvtColor(
-        right, cv2.COLOR_BGR2GRAY
+        right,
+        cv2.COLOR_BGR2GRAY
     )
 
+    # Memastikan jumlah disparity kelipatan 16.
+    num_disp = max(
+        16,
+        int(NUM_DISPARITIES)
+    )
+
+    num_disp = ((num_disp + 15) // 16) * 16
+
+    block_size = max(3, int(BLOCK_SIZE))
+
+    if block_size % 2 == 0:
+        block_size += 1
+
     matcher = cv2.StereoSGBM_create(
-        minDisparity=MIN_DISPARITY,
-        numDisparities=NUM_DISPARITIES,
-        blockSize=BLOCK_SIZE,
-        P1=8 * BLOCK_SIZE ** 2,
-        P2=32 * BLOCK_SIZE ** 2,
+        minDisparity=int(min_disp),
+        numDisparities=num_disp,
+        blockSize=block_size,
+
+        P1=8 * block_size ** 2,
+        P2=32 * block_size ** 2,
+
         disp12MaxDiff=1,
         uniquenessRatio=10,
+
         speckleWindowSize=100,
         speckleRange=2,
+
+        preFilterCap=31,
+
         mode=cv2.STEREO_SGBM_MODE_SGBM_3WAY
     )
 
     disparity = matcher.compute(
-        gray_l, gray_r
+        gray_l,
+        gray_r
     ).astype(np.float32) / 16.0
 
     return disparity
 
 
-def calculate_3d(disparity, Q):
 
+def calculate_3d(disparity, Q, min_disp):
+
+    # OpenCV menggunakan nilai min_disp - 1
+    # sebagai penanda disparity tidak valid.
     valid = (
         np.isfinite(disparity)
-        & (disparity > MIN_DISPARITY + 0.5)
+        & (disparity > min_disp)
     )
 
     disparity_clean = disparity.copy()
-    disparity_clean[~valid] = -1
+
+    disparity_clean[~valid] = min_disp - 1
 
     points_3d = cv2.reprojectImageTo3D(
         disparity_clean,
         Q
     )
 
-    valid &= np.isfinite(points_3d).all(axis=2)
-    valid &= points_3d[:, :, 2] > 0
+    # Memastikan koordinat 3D valid.
+    finite_mask = np.all(
+        np.isfinite(points_3d),
+        axis=2
+    )
+
+    positive_depth = (
+        points_3d[:, :, 2] > 0
+    )
+
+    valid &= finite_mask
+    valid &= positive_depth
 
     return points_3d, valid
-
 
 
 def get_point_3d(points, valid, x, y, radius=6):
@@ -294,115 +412,153 @@ def get_camera_distance(points, valid, roi):
 
 
 
+
 def measure_subject(points, valid, roi):
+
     x, y, w, h = roi
 
-    # Memastikan ROI memiliki ukuran valid.
     if w <= 0 or h <= 0:
         raise ValueError("ROI tubuh tidak valid.")
 
+    image_h, image_w = valid.shape
+
+    # Membatasi area ROI agar tidak keluar gambar.
+    x1 = max(0, x)
+    x2 = min(image_w, x + w)
+
+    y1 = max(0, y)
+    y2 = min(image_h, y + h)
+
+    if x2 <= x1 or y2 <= y1:
+        raise ValueError("ROI berada di luar gambar.")
+
     def get_region_point(y_start, y_end):
 
-        # Strategi memperluas area pencarian.
+        # Mengutamakan bagian tengah tubuh.
         x_ranges = [
-            (0.25, 0.75),
+            (0.20, 0.80),
             (0.10, 0.90),
             (0.00, 1.00)
         ]
 
-        for x_start, x_end in x_ranges:
+        for xs, xe in x_ranges:
 
-            x1 = max(0, x + int(w * x_start))
-            x2 = min(valid.shape[1], x + int(w * x_end))
+            rx1 = max(
+                x1,
+                x + int(w * xs)
+            )
 
-            y1 = max(0, y + int(h * y_start))
-            y2 = min(valid.shape[0], y + int(h * y_end))
+            rx2 = min(
+                x2,
+                x + int(w * xe)
+            )
 
-            region_points = points[y1:y2, x1:x2]
-            region_valid = valid[y1:y2, x1:x2]
+            ry1 = max(
+                y1,
+                y + int(h * y_start)
+            )
 
-            if region_points.size == 0:
+            ry2 = min(
+                y2,
+                y + int(h * y_end)
+            )
+
+            if rx2 <= rx1 or ry2 <= ry1:
                 continue
 
-            finite_mask = np.all(
-                np.isfinite(region_points),
+            region = points[
+                ry1:ry2,
+                rx1:rx2
+            ]
+
+            region_valid = valid[
+                ry1:ry2,
+                rx1:rx2
+            ]
+
+            finite = np.all(
+                np.isfinite(region),
                 axis=2
             )
 
-            positive_depth = region_points[:, :, 2] > 0
+            positive = region[:, :, 2] > 0
 
-            final_mask = (
-                region_valid &
-                finite_mask &
-                positive_depth
+            mask = (
+                region_valid
+                & finite
+                & positive
             )
 
-            selected = region_points[final_mask]
+            selected = region[mask]
 
-            # Membutuhkan minimal 5 titik valid.
             if len(selected) >= 5:
-                return np.median(selected, axis=0)
+
+                return np.median(
+                    selected,
+                    axis=0
+                )
 
         raise ValueError(
-            "Depth tidak valid pada area pengukuran tubuh. "
-            "Pastikan tubuh terlihat jelas pada kedua kamera "
-            "dan ROI mencakup seluruh tubuh."
+            "Tidak cukup depth valid pada area tubuh."
         )
 
-    # Mengambil titik bagian atas tubuh.
+    # Area kepala sampai bagian atas tubuh.
     top = None
 
-    top_ranges = [
-        (0.02, 0.20),
-        (0.00, 0.30),
-        (0.00, 0.40)
-    ]
+    for start, end in [
+        (0.00, 0.25),
+        (0.00, 0.35),
+        (0.00, 0.45)
+    ]:
 
-    for y_start, y_end in top_ranges:
         try:
-            top = get_region_point(y_start, y_end)
+            top = get_region_point(start, end)
             break
+
         except ValueError:
             continue
 
     if top is None:
         raise ValueError(
-            "Tidak ditemukan depth valid pada bagian atas tubuh."
+            "Tidak ditemukan depth valid pada bagian atas tubuh. "
+            "Periksa disparity dan ROI."
         )
 
-    # Mengambil titik bagian bawah tubuh.
+    # Area kaki sampai bagian bawah tubuh.
     bottom = None
 
-    bottom_ranges = [
-        (0.80, 0.98),
-        (0.70, 1.00),
-        (0.60, 1.00)
-    ]
+    for start, end in [
+        (0.75, 1.00),
+        (0.65, 1.00),
+        (0.55, 1.00)
+    ]:
 
-    for y_start, y_end in bottom_ranges:
         try:
-            bottom = get_region_point(y_start, y_end)
+            bottom = get_region_point(start, end)
             break
+
         except ValueError:
             continue
 
     if bottom is None:
         raise ValueError(
-            "Tidak ditemukan depth valid pada bagian bawah tubuh."
+            "Tidak ditemukan depth valid pada bagian bawah tubuh. "
+            "Periksa disparity dan ROI."
         )
 
-    # Menghitung tinggi tubuh berdasarkan koordinat 3D.
-    height = distance_3d(top, bottom)
+    # Menghitung tinggi berdasarkan sumbu vertikal 3D.
+    height_cm = abs(
+        top[1] - bottom[1]
+    ) / 10.0
 
-    # Menghitung jarak tubuh terhadap kamera.
-    distance = get_camera_distance(
+    # Menghitung jarak rata-rata tubuh dari kamera.
+    distance_cm = get_camera_distance(
         points,
         valid,
         roi
     )
 
-    return height, distance
-
+    return height_cm, distance_cm
 
 def measure_bottle(points, valid, roi):
     x, y, w, h = roi
@@ -449,9 +605,13 @@ def measure_bottle(points, valid, roi):
 
     return height, diameter, distance
 
-def create_disparity_image(disparity):
 
-    valid = disparity > 0.5
+def create_disparity_image(disparity, min_disp):
+
+    valid = (
+        np.isfinite(disparity)
+        & (disparity > min_disp)
+    )
 
     output = np.zeros(
         disparity.shape,
@@ -479,10 +639,15 @@ def create_disparity_image(disparity):
                 255
             ).astype(np.uint8)
 
-    return cv2.applyColorMap(
+    colored = cv2.applyColorMap(
         output,
         cv2.COLORMAP_JET
     )
+
+    # Area tanpa disparity valid ditampilkan hitam.
+    colored[~valid] = (0, 0, 0)
+
+    return colored
 
 
 def save_results(
@@ -544,6 +709,14 @@ def main():
     print("\n=== STEREO MEASUREMENT SYSTEM ===")
 
     params = load_calibration()
+
+    # Menghitung ulang stereo rectification dengan alpha = 0.7.
+    # Nilai ini mempertahankan lebih banyak bidang pandang dibanding alpha=0,
+    # dengan kemungkinan area hitam di tepi gambar.
+    params = apply_rectification_alpha(
+        params,
+        alpha=0.25
+    )
 
     left_video = cv2.VideoCapture(LEFT_VIDEO)
     right_video = cv2.VideoCapture(RIGHT_VIDEO)
@@ -625,13 +798,32 @@ def main():
         rectification_display
     )
 
+    
+    # Menentukan arah disparity berdasarkan matriks P2.
+    if params["P2"][0, 3] > 0:
+
+        disparity_min = -NUM_DISPARITIES
+
+    else:
+
+        disparity_min = MIN_DISPARITY
+
+    print("\n=== KONFIGURASI DISPARITY ===")
+    print("P2[0,3]       :", params["P2"][0, 3])
+    print("Min disparity :", disparity_min)
+    print("Num disparity :", NUM_DISPARITIES)
+
+    # Menghitung disparity.
     disparity = calculate_disparity(
         rect_l,
-        rect_r
+        rect_r,
+        disparity_min
     )
 
+    # Membuat visualisasi disparity.
     disparity_image = create_disparity_image(
-        disparity
+        disparity,
+        disparity_min
     )
 
     cv2.imwrite(
@@ -642,12 +834,19 @@ def main():
         disparity_image
     )
 
+    # Mengubah disparity menjadi koordinat 3D.
     points_3d, valid = calculate_3d(
         disparity,
-        params["Q"]
+        params["Q"],
+        disparity_min
     )
 
-    
+
+
+    # ==========================================
+    # PEMILIHAN ROI
+    # ==========================================
+
     print("\nPilih area seluruh tubuh manusia.")
 
     subject_roi = cv2.selectROI(
@@ -670,6 +869,7 @@ def main():
 
     cv2.destroyWindow("Select Bottle")
 
+    # Memastikan kedua ROI sudah dipilih.
     if (
         subject_roi[2] == 0
         or subject_roi[3] == 0
@@ -679,6 +879,10 @@ def main():
         raise RuntimeError(
             "Area subjek atau botol belum dipilih."
         )
+
+    # ==========================================
+    # PROSES PENGUKURAN
+    # ==========================================
 
     subject_height, subject_distance = measure_subject(
         points_3d,
@@ -693,6 +897,68 @@ def main():
             bottle_roi
         )
     )
+
+    valid_count = np.count_nonzero(valid)
+    total_count = valid.size
+
+    valid_percentage = (
+        valid_count / total_count
+    ) * 100
+
+    print("\n=== HASIL DEPTH ===")
+    print("Piksel valid :", valid_count)
+    print("Total piksel :", total_count)
+    print(
+        f"Persentase depth valid: "
+        f"{valid_percentage:.2f}%"
+    )
+
+    if np.any(valid):
+
+        valid_values = disparity[valid]
+
+        print(
+            "Disparity 5/50/95:",
+            np.percentile(
+                valid_values,
+                [5, 50, 95]
+            )
+        )
+
+        print(
+            "Median depth (mm):",
+            np.median(
+                points_3d[:, :, 2][valid]
+            )
+        )
+
+
+    
+    # ==========================================
+    # PROSES PENGUKURAN SUBJEK DAN BOTOL
+    # ==========================================
+
+    print("\n=== MEMULAI PENGUKURAN ===")
+
+    # Mengukur tinggi dan jarak manusia
+    subject_height, subject_distance = measure_subject(
+        points_3d,
+        valid,
+        subject_roi
+    )
+
+    # Mengukur tinggi, diameter, dan jarak botol
+    bottle_height, bottle_diameter, bottle_distance = (
+        measure_bottle(
+            points_3d,
+            valid,
+            bottle_roi
+        )
+    )
+
+    # ==========================================
+    # MENAMPILKAN HASIL
+    # ==========================================
 
     print("\n========== HASIL PENGUKURAN ==========")
 
@@ -718,6 +984,7 @@ def main():
 
     print("======================================")
 
+    # Menyimpan hasil pengukuran
     save_results(
         subject_height,
         subject_distance,
@@ -837,3 +1104,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+
