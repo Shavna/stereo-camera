@@ -4,19 +4,13 @@ Proyek ini menggunakan Python, OpenCV, dan NumPy untuk mengukur tinggi subjek se
 
 | Informasi | Nilai |
 |---|---|
-| Ukuran subjek asli | 175,00 cm |
-| Ukuran objek asli | 23,50 cm |
-| Hasil median subjek | 175,40 cm |
+| Ukuran subjek asli | 166,00 cm |
+| Ukuran objek asli | 22,00 cm |
+| Hasil median subjek | 163,40 cm |
 | Hasil median objek | 24,10 cm |
 | Resolusi default kamera | 640 x 480 piksel |
 | Format kalibrasi aktif | OpenCV XML |
 
-## Timeline Pengerjaan
-
-- **04 Desember 2026:** Pengujian stereo camera dan deteksi awal subjek serta objek. Pengukuran awal masih belum akurat.
-- **05 Desember 2026:** Beberapa proses kalibrasi ulang dilakukan untuk meningkatkan deteksi dan akurasi pengukuran.
-- **06 Desember 2026:** Kalibrasi dan pengaturan sistem stereo diperbaiki sehingga hasil pengukuran menjadi memuaskan.
-- **07 Desember 2026:** Perapihan kode, pengujian, hasil pengukuran, dan dokumentasi proyek.
 
 ## Cuplikan Hasil
 
@@ -29,8 +23,8 @@ Pengukuran direpresentasikan dengan beberapa elemen visual:
 
 | Yang Diukur | Nilai Asli | Hasil Program | Selisih | Error |
 |---|---:|---:|---:|---:|
-| Tinggi subjek | 175,00 cm | 175,40 ± 1,39 cm | 0,40 cm | 0,23% |
-| Tinggi objek | 23,50 cm | 24,10 ± 0,30 cm | 0,60 cm | 2,55% |
+| Tinggi subjek | 166,00 cm | 163,40 cm | 2,60 cm | 1,57% |
+| Tinggi objek | 22,00 cm | 24,10 ± 0,30 cm | 2,10 cm | 9,55% |
 
 Hasil pengukuran dapat disimpan ke folder `results/measurement_results.csv`, sedangkan evaluasi stereo terhadap pengukuran single camera dapat disimpan ke `results/evaluation_results.csv`.
 
@@ -293,3 +287,8 @@ Coba:
 ### Pengukuran Tidak Stabil
 
 Pastikan subjek berada dalam area frame yang stabil, hindari gerakan tajam, dan ambil garis pada titik yang mudah dikenali.
+
+## Timeline Pengerjaan
+
+- **05 Desember 2026:** Pengujian stereo camera dan deteksi awal subjek serta objek. Pengukuran awal masih belum akurat.
+- **07 Desember 2026:** Kalibrasi dan pengaturan sistem stereo diperbaiki sehingga hasil pengukuran menjadi memuaskan.
