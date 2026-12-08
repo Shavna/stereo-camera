@@ -2,31 +2,53 @@
 
 Proyek ini menggunakan Python, OpenCV, dan NumPy untuk mengukur tinggi subjek serta objek dari rekaman dua kamera. Sistem stereo menghitung korelasi antar piksel pada gambar kiri dan kanan, menghasilkan peta disparitas dan peta kedalaman, kemudian mengubah jarak piksel menjadi satuan sentimeter.
 
-| Informasi | Nilai |
-|---|---|
-| Ukuran subjek asli | 166,00 cm |
-| Ukuran objek asli | 22,00 cm |
-| Hasil median subjek | 163,40 cm |
-| Hasil median objek | 24,10 cm |
+| Pengukuran terbaru | Hasil |
+|---|---:|
+| Tinggi subjek stereo | 162,10 cm |
+| Jarak subjek stereo | 323,88 cm |
+| Tinggi botol stereo | 24,55 cm |
+| Diameter botol stereo | 4,88 cm |
+| Jarak botol stereo | 288,89 cm |
+| Tinggi tubuh single camera | 168,92 cm |
+| Tinggi botol single camera | 23,54 cm |
+| Lebar botol single camera | 7,49 cm |
 | Resolusi default kamera | 640 x 480 piksel |
 | Format kalibrasi aktif | OpenCV XML |
 
 
-## Cuplikan Hasil
+## Hasil Pengukuran dan Evaluasi Terbaru
 
-Pengukuran direpresentasikan dengan beberapa elemen visual:
+Nilai pengukuran stereo dan single camera di atas diambil dari CSV terbaru. Evaluasi membandingkan hasil stereo dan single camera dengan ukuran manual. Tabel berikut menampilkan nilai yang tercatat di `evaluation_results.csv`:
 
-- Garis biru menunjukkan tinggi subjek.
-- Garis hijau menunjukkan tinggi objek.
-- Peta kedalaman berwarna ditampilkan sebagai informasi jarak di sudut kanan atas.
-- Nilai pada hasil akhir dihitung dari median frame yang valid agar tidak dipengaruhi lonjakan sesaat.
+| Yang Diukur | Nilai Manual | Stereo | Selisih Stereo | Error Stereo | Single Camera | Selisih Single | Error Single |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Tinggi tubuh | 166,00 cm | 162,10 cm | 3,90 cm | 2,35% | 168,92 cm | 2,92 cm | 1,76% |
+| Tinggi botol | 22,00 cm | 24,50 cm | 2,50 cm | 11,36% | 23,54 cm | 1,54 cm | 7,00% |
+| Lebar botol | 6,00 cm | 4,80 cm | 1,20 cm | 20,00% | 7,49 cm | 1,49 cm | 24,88% |
 
-| Yang Diukur | Nilai Asli | Hasil Program | Selisih | Error |
-|---|---:|---:|---:|---:|
-| Tinggi subjek | 166,00 cm | 163,40 cm | 2,60 cm | 1,57% |
-| Tinggi objek | 22,00 cm | 24,10 ± 0,30 cm | 2,10 cm | 9,55% |
+Nilai stereo di `evaluation_results.csv` adalah nilai yang dimasukkan saat evaluasi dijalankan, sehingga dapat berbeda dari angka presisi penuh di `measurement_results.csv` jika nilainya dibulatkan atau dimasukkan berbeda. File hasilnya berada di `results/measurement_results.csv`, `results/single_camera_results.csv`, dan `results/evaluation_results.csv`.
 
-Hasil pengukuran dapat disimpan ke folder `results/measurement_results.csv`, sedangkan evaluasi stereo terhadap pengukuran single camera dapat disimpan ke `results/evaluation_results.csv`.
+## Dokumentasi Tampilan
+
+### Tampilan Pengukuran Stereo
+
+Jendela `STEREO MEASUREMENT` menampilkan hasil pengukuran pada frame video. Kotak hijau menandai area subjek dan kotak merah menandai area botol. Teks di kiri atas menunjukkan tinggi subjek (hijau), tinggi botol (merah), serta FPS pemrosesan (sian). Pada contoh tangkapan layar, nilai sesaat yang terlihat adalah 162,1 cm untuk subjek, 24,6 cm untuk botol, dan 76,41 FPS. Angka pada jendela adalah pembacaan saat itu; hasil yang disimpan dapat berbeda karena berasal dari pemrosesan video.
+
+![Tampilan hasil pengukuran stereo camera](documentation/stereo-cam.png)
+
+### Peta Disparitas
+
+Peta ini memvisualisasikan disparitas yang dihitung dari pasangan citra stereo. Warna merupakan visualisasi relatif yang dinormalisasi pada rentang disparitas valid di frame tersebut, bukan skala jarak absolut yang dapat dibandingkan antar-frame. Area hitam menandakan disparitas tidak valid.
+
+![Contoh peta disparitas stereo](results/disparity.jpg)
+
+### Hasil Rectification
+
+Citra kiri dan kanan ditampilkan berdampingan. Garis horizontal hijau menjadi panduan untuk memeriksa bahwa titik objek yang sama pada kedua citra berada pada baris yang sejajar setelah rectification. Ketidakselarasan dapat mengindikasikan kalibrasi atau rectification yang perlu diperiksa.
+
+![Contoh hasil rectification stereo](results/rectification.jpg)
+
+Gambar disparity dan rectification dibuat oleh `src/main.py` dan disimpan sebagai `results/disparity.jpg` serta `results/rectification.jpg`.
 
 ## Tahapan Sistem
 
@@ -69,7 +91,7 @@ Semakin besar nilai disparitas, semakin dekat objek atau subjek dari kamera. Seb
 
 Program utama membaca rekaman kiri dan kanan secara sinkron. Pengguna dapat menghentikan video, memilih titik awal dan akhir garis, lalu melanjutkan pemrosesan.
 
-Fungsi pengukuran menghitung tinggi melalui koordinat tiga dimensi dari kedua ujung garis. Untuk mendapatkan hasil akhir yang stabil, nilai yang dihitung pada seluruh frame dianalisis menggunakan nilai median dan penyaringan lonjakan yang tidak wajar.
+Fungsi pengukuran menghitung tinggi melalui koordinat tiga dimensi dari bagian atas dan bawah area yang dipilih. Nilai kedalaman median dari piksel valid dalam area tersebut digunakan untuk mengurangi pengaruh noise pada pencocokan stereo.
 
 ### 5. Evaluasi Pengukuran
 
@@ -84,6 +106,8 @@ Error persen = (selisih / nilai_manual) x 100%
 
 ```text
 stereo_measurement/
+├── documentation/
+│   └── stereo-cam.png
 ├── calibration/
 │   ├── images/
 │   │   ├── left/
@@ -91,7 +115,10 @@ stereo_measurement/
 │   └── stereo_params.xml
 ├── results/
 │   ├── measurement_results.csv
-│   └── evaluation_results.csv
+│   ├── single_camera_results.csv
+│   ├── evaluation_results.csv
+│   ├── disparity.jpg
+│   └── rectification.jpg
 ├── src/
 │   ├── camera_test.py
 │   ├── capture_calibration.py

@@ -116,7 +116,6 @@ terlebih dahulu untuk menghasilkan file tersebut.
 
     return params
 
-
 def apply_rectification_alpha(params, alpha=0.25):
     """Hitung ulang R1, R2, P1, P2, dan Q dengan alpha tertentu.
 
