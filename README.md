@@ -2,6 +2,10 @@
 
 Proyek ini menggunakan Python, OpenCV, dan NumPy untuk mengukur tinggi subjek serta objek dari rekaman dua kamera. Sistem stereo menghitung korelasi antar piksel pada gambar kiri dan kanan, menghasilkan peta disparitas dan peta kedalaman, kemudian mengubah jarak piksel menjadi satuan sentimeter.
 
+## Video Demo
+
+Video demo project dapat dilihat di [Google Drive](https://drive.google.com/drive/folders/1v79zgE6whBEpv25xHKb3UmvoTJJkDUoT?usp=sharing).
+
 | Pengukuran terbaru | Hasil |
 |---|---:|
 | Tinggi subjek stereo | 162,10 cm |
